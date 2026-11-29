@@ -19,3 +19,5 @@ addCompilerPlugin("edu.berkeley.cs" %% "chisel3-plugin" % chiselVersion cross Cr
 libraryDependencies += "edu.berkeley.cs" %% "chisel3" % chiselVersion
 libraryDependencies += "edu.berkeley.cs" %% "chiseltest" % "0.6.2"
 */
+// sbt run starts the image pipeline, the other programs run with runMain
+Compile / run / mainClass := Some("engine.Main")
