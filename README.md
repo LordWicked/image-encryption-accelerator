@@ -312,28 +312,28 @@ pip install -r requirements.txt
 
 1. Connect the board to the PC with the USB cable (the port marked PROG/UART) and switch it on.
 2. Program it and encrypt an image:
-
+   
    ```
    python tools/program.py images
    python tools/send_images.py assets/128x128-pixel-art.jpg
    ```
-
-  The terminal shows the nonce, the tag and `decrypted == original`. Open `output/board/side_by_side/` to see the original, the encrypted image and the decrypted one. 
-  The LEDs fill up while the image is encrypted and the display counts the images.
-
+   
+   The terminal shows the nonce, the tag and `decrypted == original`. Open `output/board/side_by_side/` to see the original, the encrypted image and the decrypted one. 
+   The LEDs fill up while the image is encrypted and the display counts the images.
+   
    ![An image through the board: original, encrypted by the FPGA, decrypted on the PC](docs/images/images_demo.svg)
 3. Live video:
-
+   
    ```
    python tools/program.py video
    python tools/video.py                      # laptop camera
    ```
-
+   
    No camera? `python tools/make_test_video.py` and then `python tools/video.py output/video/test.mp4`.
    In the window: `t` tamper on/off, `s` screenshot, `q` quit.
 
-The serial port of the board is found automatically; if that fails, add `--port COM3` (Windows) or
-`--port /dev/ttyUSB1` (Linux). If something looks wrong, see [8.6 Troubleshooting](#86-troubleshooting).
+   The serial port of the board is found automatically; if that fails, add `--port COM3` (Windows) or
+   `--port /dev/ttyUSB1` (Linux). If something looks wrong, see [8.6 Troubleshooting](#86-troubleshooting).
 
 ### 8.2 Requirements
 
