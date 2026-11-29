@@ -10,7 +10,7 @@ Reflection about testing optimizations based on the metrics. Possibility of pipe
 
 
 ### Sprint Review and Retrospective Meeting: 
-
+Ready for hand-in. Do you agree, professor?
 
 ## Relevant resources
 
@@ -21,6 +21,4 @@ Reflection about testing optimizations based on the metrics. Possibility of pipe
 
 ### Scrum Board at the end of the sprint
 
-
-
-
+<img width="1296" height="681" alt="image" src="../../../assets/after_7week.png" />
