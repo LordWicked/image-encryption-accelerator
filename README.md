@@ -6,7 +6,7 @@ The PC sends an image (or a live camera feed) over USB. The FPGA encrypts the pi
 
 ![Live video through the FPGA: live camera, frame sent, encrypted by the FPGA, decrypted on the PC](docs/images/video_demo.svg)
 
-*Live 64x64 video at ~20 fps. From left to right: the camera right now, the frame that went to the FPGA, what the FPGA sent back, and that frame decrypted on the PC (shown only because the tag matched). The last three show the same frame; it is a little behind the live camera because of the trip through the board.*
+*Live 64x64 video at ~24 fps (here with the test video instead of the camera). From left to right: the video, the frame being sent to the FPGA, what the FPGA sent back, and that frame decrypted on the PC (shown only because the tag matched). The last two are a couple of frames behind the one being sent, because the next frames are already on their way while one is decrypted.*
 
 > Course project for [*Agile Hardware Design*](https://github.com/schoeberl/agile-hw) (2026). This README is the project report, containing what we built, why we built it this way, how to run it and what we measured.
 
@@ -46,7 +46,7 @@ The PC sends an image (or a live camera feed) over USB. The FPGA encrypts the pi
 | Area | ~1150 LUTs per encryption lane, **about 2% of the FPGA**; no block RAM |
 | Timing | met at 100 MHz with 2.5 ns of slack on the board design |
 | Speed of the logic | 90 MB/s per lane at 100 MHz |
-| Speed on the board | 256x256 RGB image in **0.67 s**; live 64x64 RGB video at **~20 fps** |
+| Speed on the board | 256x256 RGB image in **0.67 s**; live 64x64 RGB video at **~24 fps** |
 | Bottleneck | the USB-UART link, ~300x slower than the encryption logic |
 | Verification | chiseltest against `pyascon` test vectors, formal checks with z3; every board result checked byte for byte |
 
@@ -80,7 +80,7 @@ The plan at the start of the course (see `docs/scrum.md`) and where we ended:
 | Load the image over UART on the Nexys A7 | done, up to 3 Mbaud |
 | Rounds-per-cycle parameter, synthesis results per setting | done: 1, 2 and 4 rounds per cycle evaluated |
 | Decryption on the FPGA | not done, the PC decrypts (see [future work](#11-limitations-and-future-work)) |
-| *Extra:* live camera video through the FPGA | done, ~20 fps |
+| *Extra:* live camera video through the FPGA | done, ~24 fps |
 | *Extra:* progress bar and image counters on the board | done |
 
 ## 4. Background: Ascon-AEAD128
@@ -98,7 +98,7 @@ Ascon is the lightweight cipher standardised by NIST in 2025 (SP 800-232). It is
 **Encryption of a message.**
 
 ```
-key, nonce ──► [ init: 12 rounds ] ──► for every 16-byte block:          ──► [ final: 12 rounds ] ──► tag
+ key, nonce ──► [ init: 12 rounds ] ──► for every 16-byte block:          ──► [ final: 12 rounds ] ──► tag
                                           ciphertext = block XOR (x0,x1)
                                           (x0,x1) = ciphertext
                                           8 rounds
@@ -168,7 +168,7 @@ The board starts from a fixed nonce and adds one after every image. It sends the
 ### 5.10 PC tools in Python, checked with the official reference
 
 The hardware is all Chisel. The PC side (sending images, decrypting, the video window) is written in Python because it has ready libraries for the serial port, images and the camera, 
-and because it lets us decrypt with **`pyascon`, the reference implementation by the Ascon designers**. If the PC used our own Scala implementation, an error in both would go unnoticed, so we decrypt with the reference implementation instead
+and because it lets us decrypt with **`pyascon`, the reference implementation by the Ascon designers**. If the PC used our own Scala implementation, an error in both would go unnoticed, so we decrypt with the reference implementation instead.
 
 ### 5.11 Little-endian everywhere
 
@@ -179,21 +179,21 @@ Ascon-AEAD128 defines byte 0 as the least significant byte. We use that order ev
 ### 6.1 The whole system
 
 ```
-PC (Python)                         Nexys A7-100T (BoardTop)                                   PC (Python)
-───────────                         ─────────────────────────────────────────────────          ───────────
-image / camera                      UartRx ─► Queue(256) ─► 3 bytes ─► Top ─┐                  nonce
-scale to W x H  ── RGB bytes ─────► (2-FF sync)              = 1 pixel     ├─► BoardUartTx ──► ciphertext
+ PC (Python)                         Nexys A7-100T (BoardTop)                                   PC (Python)
+ ───────────                         ─────────────────────────────────────────────────          ───────────
+ image / camera                      UartRx ─► Queue(256) ─► 3 bytes ─► Top ─┐                  nonce
+ scale to W x H  ── RGB bytes ─────► (2-FF sync)              = 1 pixel     ├─► BoardUartTx ──► ciphertext
                     USB-UART                                                │    (1% faster)     tag
-                                    nonce counter ─► 16 nonce bytes first ─┘                    │
-                                    progress LEDs, 7-segment counters                     decrypt + check
+                                     nonce counter ─► 16 nonce bytes first ─┘                    │
+                                     progress LEDs, 7-segment counters                     decrypt + check
                                                                                             (pyascon)
 ```
 
 ### 6.2 Inside `Top` (one lane)
 
 ```
-24-bit pixel ─► PixelFormatter ─► Packer ─► Ascon core ─► Unpacker ─► bytes: ciphertext, then tag
-                (RGB: 3 bytes,    (16 B →   (128-bit      (128 bit →
+ 24-bit pixel ─► PixelFormatter ─► Packer ─► Ascon core ─► Unpacker ─► bytes: ciphertext, then tag
+                 (RGB: 3 bytes,    (16 B →   (128-bit      (128 bit →
                   gray: 1 byte)     128 bit)  blocks)        16 B)
 ```
 
@@ -216,13 +216,13 @@ scale to W x H  ── RGB bytes ─────► (2-FF sync)              = 1
 ### 6.4 The Ascon core state machine
 
 ```
-sIdle ──start──► sInit ──12 rounds──► sWaitPixel ◄──────────────┐
-                                          │ block arrives:        │ 8 rounds
-                                          │ out = block XOR rate  │
-                                          ▼                       │
+ sIdle ──start──► sInit ──12 rounds──► sWaitPixel ◄──────────────┐
+                                           │ block arrives:        │ 8 rounds
+                                           │ out = block XOR rate  │
+                                           ▼                       │
                                         sPermute ──(not last)──────┘
-                                          │ last block
-                                          ▼
+                                           │ last block
+                                           ▼
                                         sPad ──► sFinal ──12 rounds──► sTag ──tag sent──► sIdle
 ```
 
@@ -454,7 +454,7 @@ For one 256x256 image the FPGA works for 2.2 ms of the 1 s the round trip takes 
 | 115 200 | 17.05 s | | 64x64 | 78 ms (~13 per second) |
 | 1 Mbaud | 1.98 s | | 128x128 | 262 ms |
 | 2 Mbaud | 1.00 s | | 256x256 | 1.00 s |
-| 3 Mbaud | **0.67 s** | | 64x64 at 3 Mbaud (video) | ~20 fps |
+| 3 Mbaud | **0.67 s** | | 64x64 at 3 Mbaud (video) | ~24 fps |
 
 The measured times follow the theory (10 bits on the wire per byte) almost exactly, because the link is the only limit:
 
@@ -506,7 +506,7 @@ Most of it is the static power of the chip, paid while waiting for the UART.
 
 We worked in one-week Scrum sprints (Tuesday to Tuesday) with a GitHub Projects board, GitHub issues as the backlog, a rotating Scrum master, 
 asynchronous stand-ups in the group chat and a short review and retrospective every week (notes in `scrum/Management/`). 
-`main` is protected: every change goes through a pull request, a review by a teammate and a green CI run.
+Every change to `main` goes through a pull request and a green CI run, and most pull requests were also reviewed by a teammate.
 
 ### 10.2 Timeline
 
@@ -530,7 +530,7 @@ With one week left we cut it to simulation only (fixed key and nonce, no associa
   the evaluation showed the link, not the logic, limits everything, and decrypting on the PC with the reference implementation is also a stronger check of the hardware.
 - **The board was harder than the simulation.** Real problems only showed up there: bytes were lost at 2 Mbaud because both clocks were "the same" (fixed with the 1% faster transmitter), 
   the PC lost data when it wrote before reading (fixed with full duplex), the first nonce left before the PC listened (fixed by waiting for the first byte), and the first byte lost right after programming in some builds (fixed with the power-on reset, after finding the flip-flop that started at 0).
-- **Live video** was not in the plan. Once images worked at 3 Mbaud, 64x64 frames were small enough for ~20 fps, so we added it as the demo.
+- **Live video** was not in the plan. Once images worked at 3 Mbaud, 64x64 frames were small enough for ~24 fps, so we added it as the demo.
 
 ### 10.4 What we would do differently
 
@@ -555,9 +555,9 @@ With one week left we cut it to simulation only (fixed key and nonce, no associa
 
 ```
 src/main/scala/engine/   Chisel hardware: Ascon, Top, PixelFormatter, Packer, UART, BoardTop
-                        and the Scala programs (Main: simulation pipeline, BoardMain, RoundsSweep, LanesSweep)
+                         and the Scala programs (Main: simulation pipeline, BoardMain, RoundsSweep, LanesSweep)
 src/test/scala/engine/   chiseltest specs, checked against pyascon values
-fpga/                    nexys_a7.xdc (pins), build.tcl, program.tcl, ooc.tcl (Vivado in batch mode)
+fpga/                    nexys_a7.xdc (pins), clock.xdc, build.tcl, program.tcl, ooc.tcl (Vivado in batch mode)
 bitstreams/              ready bitstreams for the board (images and video)
 tools/                   PC side in Python: program, send_images, decrypt, video, bench, ascon.py (pyascon)
 evaluation/              measured data (data/), the graphs (graphs/) and the scripts that draw them
@@ -601,7 +601,7 @@ blocks  = [int.from_bytes(data[i:i + 16], "little") for i in range(0, len(data),
 | Member | GitHub | Main contributions |
 |---|---|---|
 | Max | `LordWicked` | Ascon round function and core, byte order convention, rounds per cycle, evaluation sweeps and graphs, ready bitstreams |
-| André Amorim | `andlpam` | UART receiver and transmitter, Scrum management docs, the board link and encryption in `BoardTop`, PC tools, board measurements |
+| André Amorim | `andlpam` | UART receiver and transmitter, Scrum management docs, the board link and encryption in `BoardTop`, PC tools, board measurements, formal verification |
 | Jorge | `rusbeko` | Pass-through engine, packer, top level and Verilog output, image pipeline, image size, colour and several lanes, FPGA constraints and scripts, board display and progress bar, live video |
 | Arjun | `ARJUN-BABS` | Image conversion scripts and golden reference (sprint 1), test video for the video demo, references |
 
