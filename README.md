@@ -481,7 +481,80 @@ the cycles; `tools/bench.py` measures the board; `python evaluation/make_graphs.
 
 ## 9. Results and evaluation
 
-_Written in a later pull request._
+All numbers come from the real board, from Vivado place and route on the Artix-7 100T, or from clock
+cycles counted in simulation. **Power figures are Vivado estimates**, not measurements. The data and the
+scripts that draw every graph are in `evaluation/`; `evaluation/summary.txt` lists every number.
+
+### 9.1 The UART is the bottleneck, not Ascon
+
+![Throughput of the UART and of the FPGA logic](evaluation/graphs/2_bottleneck.png)
+
+Even at 3 Mbaud the USB-UART carries ~293 KB/s; one lane of the encryption logic handles 90 MB/s at
+100 MHz, about **300x more**. For one 256x256 image the FPGA works for 2.2 ms of the 1 s the round trip
+takes at 2 Mbaud:
+
+![Where the time of one image goes](evaluation/graphs/8_time_breakdown.png)
+
+**Conclusion:** on this board, a faster cipher would change nothing. The link decides the speed.
+
+### 9.2 Time on the board
+
+| Baud rate | 256x256 RGB | | Resolution at 2 Mbaud | Time per image |
+|---|---|---|---|---|
+| 115 200 | 17.05 s | | 64x64 | 78 ms (~13 per second) |
+| 1 Mbaud | 1.98 s | | 128x128 | 262 ms |
+| 2 Mbaud | 1.00 s | | 256x256 | 1.00 s |
+| 3 Mbaud | **0.67 s** | | 64x64 at 3 Mbaud (video) | ~20 fps |
+
+The measured times follow the theory (10 bits on the wire per byte) almost exactly, because the link is
+the only limit:
+
+![Time per image against baud rate](evaluation/graphs/3_time_vs_baud.png)
+
+Sending several images in one go costs the same per image (0.98 s at 2 Mbaud), and the time follows the
+number of pixels:
+
+![Time against number of images](evaluation/graphs/4_time_vs_images.png)
+![Time against resolution](evaluation/graphs/5_time_vs_resolution.png)
+
+### 9.3 Area and parallel lanes
+
+Each lane costs ~1194 LUTs no matter the resolution, because nothing is stored. About **43 lanes** fit
+in 80% of the FPGA (above that, routing and timing get hard), 53 at 100%:
+
+![Area against number of lanes](evaluation/graphs/1_area_vs_lanes.png)
+
+### 9.4 Rounds per clock cycle
+
+The question from the start of the project: is it worth doing several permutation rounds per clock
+cycle? We generated the core with 1, 2 and 4 rounds per cycle and measured each one.
+
+**The whole lane (`Top`).** The lane moves one byte per cycle in and out, so it needs ~17.7 cycles per
+block no matter how fast the core is. More rounds per cycle only bring a slower clock and more area:
+
+![Rounds per cycle: area, clock and throughput](evaluation/graphs/6_rounds_per_cycle.png)
+![Performance of 1, 2 and 4 rounds per cycle](evaluation/graphs/7_fpga_performance.png)
+
+**The core alone.** Without the byte interface the core does get faster per cycle (9.6, 5.3 and 3.2
+cycles per block). Spending the same LUTs on more cores instead, 1 and 2 rounds per cycle reach about
+the same total with the FPGA filled, and 1 round needs the least energy per byte:
+
+![Ascon core alone](evaluation/graphs/9_core_alone.png)
+
+| Rounds per cycle | LUTs (core) | Max clock | Cycles per block | One core | Cores in 80% | All cores | Energy |
+|---|---|---|---|---|---|---|---|
+| 1 | 1052 | 149 MHz | 9.6 | 250 MB/s | 48 | 12.0 GB/s | 0.19 nJ/B |
+| 2 | 1681 | 131 MHz | 5.3 | 396 MB/s | 30 | 11.9 GB/s | 0.31 nJ/B |
+| 4 | 3265 | 60 MHz | 3.2 | 302 MB/s | 15 | 4.5 GB/s | 1.27 nJ/B |
+
+**Conclusion:** 1 round per cycle. Unrolling helps one core, but not the chip as a whole, and costs
+energy. 4 rounds per cycle does not even meet the 100 MHz board clock.
+
+### 9.5 Power
+
+Vivado estimates 0.111 W on chip for the whole board design (0.097 W static, 0.014 W dynamic), so about
+**0.11 J per 256x256 image** at 2 Mbaud. Most of it is the static power of the chip, paid while waiting
+for the UART.
 
 ## 10. How we developed it
 
