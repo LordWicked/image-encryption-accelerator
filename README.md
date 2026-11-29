@@ -43,7 +43,7 @@ The PC sends an image (or a live camera feed) over USB. The FPGA encrypts the pi
 | Hardware | Chisel 6 generators, SystemVerilog generated with CIRCT, Vivado 2023.2 |
 | Board | Digilent Nexys A7-100T, Artix-7 `xc7a100tcsg324-1`, 100 MHz |
 | Image formats | any width x height, RGB or grayscale, chosen when the hardware is generated |
-| Area | ~1150 LUTs per encryption lane, **about 2% of the FPGA**; no block RAM |
+| Area | ~1194 LUTs per encryption lane, **about 2% of the FPGA**; no block RAM |
 | Timing | met at 100 MHz with 2.5 ns of slack on the board design |
 | Speed of the logic | 90 MB/s per lane at 100 MHz |
 | Speed on the board | 256x256 RGB image in **0.67 s**; live 64x64 RGB video at **~24 fps** |
@@ -603,7 +603,7 @@ blocks  = [int.from_bytes(data[i:i + 16], "little") for i in range(0, len(data),
 | Max | `LordWicked` | Ascon round function and core, byte order convention, rounds per cycle, evaluation sweeps and graphs, ready bitstreams |
 | André Amorim | `andlpam` | UART receiver and transmitter, Scrum management docs, the board link and encryption in `BoardTop`, PC tools, board measurements, formal verification |
 | Jorge | `rusbeko` | Pass-through engine, packer, top level and Verilog output, image pipeline, image size, colour and several lanes, FPGA constraints and scripts, board display and progress bar, live video |
-| Arjun | `ARJUN-BABS` | Image conversion scripts and golden reference (sprint 1), test video for the video demo, references |
+| Arjun | `ARJUN-BABS` | Image conversion scripts and golden reference (sprint 1), test video for the video demo, README sections, references |
 
 ## 15. Use of AI tools
 
@@ -618,6 +618,6 @@ AI-assisted work went through the same process as everything else: a pull reques
 - `pyascon`, reference implementation in Python by the Ascon designers: https://github.com/meichlseder/pyascon
 - Chisel: https://www.chisel-lang.org
 - Digilent, *Nexys A7 Reference Manual*.
-- AMD/Xilinx, *Vivado Design Suite User Guide* (UG910 synthesis, UG904 implementation).
+- AMD/Xilinx, *Vivado Design Suite User Guide* (UG901 synthesis, UG904 implementation).
 
 License: see [LICENSE](LICENSE).
