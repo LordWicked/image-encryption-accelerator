@@ -664,9 +664,20 @@ blocks  = [int.from_bytes(data[i:i + 16], "little") for i in range(0, len(data),
 
 ## 14. Team
 
-_Written in a later pull request._
+| Member | GitHub | Main contributions |
+|---|---|---|
+| Max | `LordWicked` | Ascon round function and core, byte order convention, rounds per cycle, evaluation sweeps and graphs, ready bitstreams |
+| André Amorim | `andlpam` | UART receiver and transmitter, Scrum management docs, the board link and encryption in `BoardTop`, PC tools, board measurements |
+| Jorge | `rusbeko` | Pass-through engine, packer, top level and Verilog output, image pipeline, image size, colour and several lanes, FPGA constraints and scripts, board display and progress bar, live video |
+| Arjun | `ARJUN-BABS` | Image conversion scripts and golden reference (sprint 1), test video for the video demo, references |
 
 ## 15. References
 
-_Written in a later pull request._
+- NIST SP 800-232, *Ascon-Based Lightweight Cryptography Standards for Constrained Devices*, 2025.
+- C. Dobraunig, M. Eichlseder, F. Mendel, M. Schläffer, *Ascon v1.2*, specification (`docs/ascon-spec.pdf`).
+- `pyascon`, reference implementation in Python by the Ascon designers: https://github.com/meichlseder/pyascon
+- Chisel: https://www.chisel-lang.org
+- Digilent, *Nexys A7 Reference Manual*.
+- AMD/Xilinx, *Vivado Design Suite User Guide* (UG910 synthesis, UG904 implementation).
 
+License: see [LICENSE](LICENSE).
