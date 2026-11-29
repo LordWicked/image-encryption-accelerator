@@ -600,10 +600,10 @@ blocks  = [int.from_bytes(data[i:i + 16], "little") for i in range(0, len(data),
 
 | Member | GitHub | Main contributions |
 |---|---|---|
-| Max | `LordWicked` | Ascon round function and core, byte order convention, rounds per cycle, evaluation sweeps and graphs, ready bitstreams |
+| Maximilian Eberl | `LordWicked` | Ascon round function and core, byte order convention, rounds per cycle, evaluation sweeps and graphs, ready bitstreams |
 | André Amorim | `andlpam` | UART receiver and transmitter, Scrum management docs, the board link and encryption in `BoardTop`, PC tools, board measurements, formal verification |
-| Jorge | `rusbeko` | Pass-through engine, packer, top level and Verilog output, image pipeline, image size, colour and several lanes, FPGA constraints and scripts, board display and progress bar, live video |
-| Arjun | `ARJUN-BABS` | Image conversion scripts and golden reference (sprint 1), test video for the video demo, README sections, references |
+| Jorge Silva | `rusbeko` | Pass-through engine, packer, top level and Verilog output, image pipeline, image size, colour and several lanes, FPGA constraints and scripts, board display and progress bar, live video |
+| Arjun Babu Anand | `ARJUN-BABS` | Image conversion scripts and golden reference (sprint 1), test video for the video demo, README sections, references |
 
 ## 15. Use of AI tools
 
