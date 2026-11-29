@@ -1,22 +1,16 @@
 # Image Encryption Accelerator
 
-**Ascon-AEAD128 image encryption in hardware, written as Chisel generators and running on a Digilent
-Nexys A7-100T FPGA.**
+**Ascon-AEAD128 image encryption in hardware, written as Chisel generators and running on a Digilent Nexys A7-100T FPGA.**
 
-The PC sends an image (or a live camera feed) over USB. The FPGA encrypts the pixels on the fly while
-they stream through it and sends back the ciphertext with a 128-bit authentication tag. The PC decrypts
-and verifies the result with the official Ascon reference implementation.
+The PC sends an image (or a live camera feed) over USB. The FPGA encrypts the pixels on the fly while they stream through it and sends back the ciphertext with a 128-bit authentication tag. The PC decrypts and verifies the result with the official Ascon reference implementation.
 
-![Live video through the FPGA: live camera, frame sent, encrypted by the FPGA, decrypted on the PC](docs/images/video_demo.png)
+![Live video through the FPGA: live camera, frame sent, encrypted by the FPGA, decrypted on the PC](docs/images/video_demo.svg)
 
-*Live 64x64 video at ~20 fps. From left to right: the camera right now, the frame that went to the FPGA,
-what the FPGA sent back, and that frame decrypted on the PC (shown only because the tag matched). The
-last three show the same frame; it is a little behind the live camera because of the trip through the board.*
+*Live 64x64 video at ~20 fps. From left to right: the camera right now, the frame that went to the FPGA, what the FPGA sent back, and that frame decrypted on the PC (shown only because the tag matched). The last three show the same frame; it is a little behind the live camera because of the trip through the board.*
 
-> Course project for *Hardware Chip Design* (2026). This README is the project report: it explains what we
-> built, why we built it this way, how to run it and what we measured.
+> Course project for [*Agile Hardware Design*](https://github.com/schoeberl/agile-hw) (2026). This README is the project report, containing what we built, why we built it this way, how to run it and what we measured.
 
-**Just want to see it run?** Go to [8.1 Quick start](#81-quick-start-about-5-minutes).
+**Running the accelerator:** Go to [8.1 Quick start](#81-quick-start-about-5-minutes).
 
 ---
 
@@ -25,7 +19,7 @@ last three show the same frame; it is a little behind the live camera because of
 1. [Summary](#1-summary)
 2. [The problem](#2-the-problem)
 3. [Goals and what we delivered](#3-goals-and-what-we-delivered)
-4. [Background: Ascon-AEAD128 in one page](#4-background-ascon-aead128-in-one-page)
+4. [Background: Ascon-AEAD128](#4-background-ascon-aead128)
 5. [Design decisions](#5-design-decisions)
 6. [Architecture](#6-architecture)
 7. [Verification](#7-verification)
@@ -36,7 +30,8 @@ last three show the same frame; it is a little behind the live camera because of
 12. [Repository layout](#12-repository-layout)
 13. [Appendix: byte order](#13-appendix-byte-order)
 14. [Team](#14-team)
-15. [References](#15-references)
+15. [Use of AI tools](#15-use-of-ai-tools)
+16. [References](#16-references)
 
 ---
 
@@ -53,7 +48,7 @@ last three show the same frame; it is a little behind the live camera because of
 | Speed of the logic | 90 MB/s per lane at 100 MHz |
 | Speed on the board | 256x256 RGB image in **0.67 s**; live 64x64 RGB video at **~20 fps** |
 | Bottleneck | the USB-UART link, ~300x slower than the encryption logic |
-| Verification | chiseltest against `pyascon` test vectors; every board result checked byte for byte |
+| Verification | chiseltest against `pyascon` test vectors, formal checks with z3; every board result checked byte for byte |
 
 ## 2. The problem
 
@@ -88,15 +83,13 @@ The plan at the start of the course (see `docs/scrum.md`) and where we ended:
 | *Extra:* live camera video through the FPGA | done, ~20 fps |
 | *Extra:* progress bar and image counters on the board | done |
 
-## 4. Background: Ascon-AEAD128 in one page
+## 4. Background: Ascon-AEAD128
 
-Ascon is the lightweight cipher standardised by NIST in 2025 (SP 800-232). It is an **authenticated
-encryption** scheme: besides hiding the data, it produces a tag that proves the data was not changed.
+Ascon is the lightweight cipher standardised by NIST in 2025 (SP 800-232). It is an **authenticated encryption** scheme: besides hiding the data, it produces a tag that proves the data was not changed.
 
 **State.** 320 bits, as five 64-bit words `x0 .. x4`.
 
-**Permutation round.** Three steps, only XOR, AND, NOT and rotations, which is why it maps so well to
-hardware:
+**Permutation round.** Three steps, only XOR, AND, NOT and rotations, which is why it maps so well to hardware:
 
 1. *Constant addition:* a round constant is XORed into `x2`.
 2. *Substitution layer:* a 5-bit S-box applied to every bit column of the five words.
@@ -105,39 +98,29 @@ hardware:
 **Encryption of a message.**
 
 ```
- key, nonce ──► [ init: 12 rounds ] ──► for every 16-byte block:          ──► [ final: 12 rounds ] ──► tag
+key, nonce ──► [ init: 12 rounds ] ──► for every 16-byte block:          ──► [ final: 12 rounds ] ──► tag
                                           ciphertext = block XOR (x0,x1)
                                           (x0,x1) = ciphertext
                                           8 rounds
 ```
 
-The ciphertext is the plaintext XORed with bytes that come out of the state (a keystream). Those bytes
-depend on the key **and the nonce**, which is why:
+The ciphertext is the plaintext XORed with bytes that come out of the state (a keystream). Those bytes depend on the key **and the nonce**, which is why:
 
-- the encrypted image looks like noise, even for a black image (black = zeros, and zero XOR keystream =
-  keystream);
+- the encrypted image looks like noise, even for a black image (black = zeros, and zero XOR keystream = keystream);
 - the same image with a new nonce gives completely different noise;
-- **a nonce must never be used twice with the same key**: otherwise XORing two ciphertexts cancels the
-  keystream and leaks the difference between the two images.
+- **a nonce must never be used twice with the same key**: otherwise XORing two ciphertexts cancels the keystream and leaks the difference between the two images.
 
 The nonce is not secret, so it can be sent along with the ciphertext. The key is secret.
 
 ## 5. Design decisions
 
-This section is the "how we thought" part: each decision, the options we had and why we picked one.
-
-### 5.1 Ascon, not AES
-
-AES is the usual choice, but it needs large S-box tables and key expansion. Ascon is the new NIST
-lightweight standard, uses only bitwise operations on a 320-bit state and gives authentication for free.
-It is small in hardware and a better fit for the small devices we had in mind. We follow
-**Ascon-AEAD128 as in SP 800-232**, not the older competition version Ascon-128a, whose outputs differ.
+### 5.1 Why Ascon?
+AES is the most common encryption algorithm and frequently used in dedicated cryptoprocessors, but it needs large S-box tables and key expansion. Ascon is the new NIST lightweight standard, uses only bitwise operations on a 320-bit state and gives authentication for free.
+It is small in hardware and a better fit for small devices like FPGAs.
+(We implement **Ascon-AEAD128 as in SP 800-232**.)
 
 ### 5.2 Chisel generators instead of fixed RTL
-
-The course is about hardware generators, and the questions we wanted to explore (image size, colour,
-number of lanes, rounds per clock cycle) are exactly the kind of thing a generator turns into
-parameters. One Scala call gives a different circuit:
+The course is about hardware generators, and the questions we wanted to explore (image size, colour, number of lanes, rounds per clock cycle) are a perfect fit for chisel parameters. One Scala call gives a different circuit:
 
 ```scala
 new Top(width = 256, height = 256, channels = 3, numImages = 1)   // 256x256 RGB, one lane
@@ -147,96 +130,70 @@ new BoardTop(64, 64, 3, baudRate = 3000000, echo = false)        // the video bi
 
 The tests live in the same code base and run against the same generators.
 
-### 5.3 Stream, do not store
+### 5.3 Streaming instead of storing
 
-The core never holds the image. Pixels come in, are grouped into 16-byte blocks, encrypted and sent out.
-So **the area does not depend on the resolution**: a 64x64 and a 3840x2160 image use the same circuit,
-only a counter is wider. No block RAM is needed.
+The core never holds the image. Pixels come in, are grouped into 16-byte blocks, encrypted and sent out. So **the area does not depend on the resolution**: a 64x64 and a 3840x2160 image use the same circuit, only a counter is wider. No block RAM is needed.
 
 ### 5.4 Ready/valid byte streams between modules
 
-Every module talks through Chisel's `Decoupled` (ready/valid) interface. A module only moves data when
-both sides agree, so modules with different speeds (UART, packer, core) can be chained without extra
-timing logic, and each one can be tested on its own. The MVP started with a pass-through engine with the
-same interface, which let the rest of the pipeline be built and tested before the Ascon core existed.
+Every module talks through Chisel's `Decoupled` (ready/valid) interface. A module only moves data when both sides agree, so modules with different speeds (UART, packer, core) can be chained without extra timing logic, and each one can be tested on its own. The MVP started with a pass-through engine with the same interface, which let the rest of the pipeline be built and tested before the Ascon core existed.
 
 ### 5.5 Colour as bytes in the same stream
 
-An RGB pixel becomes three bytes R, G, B in the same 8-bit stream that grayscale uses. The core does not
-know about colour at all: `PixelFormatter` decides how many bytes a pixel gives. RGB and grayscale share
+An RGB pixel becomes three bytes R, G, B in the same 8-bit stream that grayscale uses. The core does not know about colour at all: `PixelFormatter` decides how many bytes a pixel gives. RGB and grayscale share
 every other module.
 
 ### 5.6 One lane per image
 
-To encrypt several images at once we replicate the whole path (formatter, packer, core, unpacker) once
-per image instead of sharing one core. Each lane has its own stream and its own nonce. It is simple, it
-scales linearly and the evaluation shows ~43 lanes fit on the FPGA.
+To encrypt several images at once we replicate the whole path (formatter, packer, core, unpacker) once per image instead of sharing one core. Each lane has its own stream and its own nonce. It is simple, it scales linearly and the evaluation shows ~43 lanes fit on the FPGA.
 
 ### 5.7 One round per clock cycle
 
-We expected that doing more permutation rounds per cycle would make the accelerator faster. We built a
-`roundsPerCycle` parameter (1, 2 or 4: they must divide both 12 and 8, the round counts of Ascon) and
-measured it (section 9.4). More rounds per cycle make the core need fewer cycles, but the circuit gets
-bigger and its clock slower; with 4 rounds per cycle it does not reach 100 MHz. For the whole design
-**1 round per cycle wins** on area, clock, latency, power and efficiency, so it is the default.
+We expected that doing more permutation rounds per cycle would make the accelerator faster. We built a `roundsPerCycle` parameter (1, 2 or 4: they must divide both 12 and 8, the round counts of Ascon) and measured it (section 9.4). More rounds per cycle make the core need fewer cycles, but the circuit gets bigger and its clock slower; with 4 rounds per cycle it does not reach 100 MHz. For the whole design **1 round per cycle wins** on area, clock, latency, power and efficiency, so it is the default.
 
-### 5.8 UART, not SD card
+### 5.8 UART as the link to the PC
 
-The board offers a USB-UART bridge and a microSD slot. We chose the UART: it needs no file system, the
-same cable also programs the board, and it allows a live demo with the PC in the loop. Its cost is speed,
-which the evaluation shows clearly.
+The board offers three ways to move image data: the USB-UART bridge, a microSD slot and a 10/100 Ethernet port. We chose the UART. Unlike the SD card, it needs no file system, and unlike Ethernet, it needs no network stack: before the first pixel could arrive over Ethernet, the FPGA would need an Ethernet MAC and handling for IP and UDP packets. The same USB cable also programs the board, and the PC can stay in the loop for a live demo. The downside is speed (see section 9.1), which makes Ethernet the natural next step (section 11).
 
-- The standard 115 200 baud needs 17 s per 256x256 image. The FTDI chip on the board accepts up to
-  **3 Mbaud**, which gives 0.67 s.
-- **The board transmits 1% faster than it receives.** With exactly the same rate on both sides, tiny
-  clock differences slowly filled the receive queue until bytes were lost (we saw this at 2 Mbaud). The
-  receiver on the PC samples in the middle of each bit, so 1% is well within what it tolerates.
+- The standard 115 200 baud needs 17 s per 256x256 image. The FTDI chip on the board accepts up to **3 Mbaud**, which gives 0.67 s.
+- **The board transmits 1% faster than it receives.** With exactly the same rate on both sides, tiny clock differences slowly filled the receive queue until bytes were lost (we saw this at 2 Mbaud). The receiver on the PC samples in the middle of each bit, so 1% is well within what it tolerates.
 - A 256-byte queue sits between the UART receiver and the core to cover the moments the core is busy.
-- On the PC, sending and receiving run in two threads at the same time (full duplex). Reading only after
-  writing lost data, because the board answers while the image is still arriving.
-- **The board resets itself for 256 clock cycles after programming.** Right after programming, the
-  registers do not all start at their reset value: Vivado had mapped the transmitter's idle bit to a
-  flip-flop that starts at 0, so the TX line stayed low and the PC lost the first byte. A small counter
-  without reset holds the rest of the design in reset until it has counted to 255.
+- On the PC, sending and receiving run in two threads at the same time (full duplex). Reading only after writing lost data, because the board answers while the image is still arriving.
+- **The board resets itself for 256 clock cycles after programming.** Right after programming, the registers do not all start at their reset value: Vivado had mapped the transmitter's idle bit to a flip-flop that starts at 0, so the TX line stayed low and the PC lost the first byte. A small counter without reset holds the rest of the design in reset until it has counted to 255.
 
 ### 5.9 A new nonce for every image, sent with the ciphertext
 
-The board starts from a fixed nonce and adds one after every image. It sends the 16 nonce bytes before
-each ciphertext, so the PC always knows which nonce to decrypt with. The nonce is only sent once the
-first byte of that image has arrived, so the PC is already listening.
+The board starts from a fixed nonce and adds one after every image. It sends the 16 nonce bytes before each ciphertext, so the PC always knows which nonce to decrypt with. The nonce is only sent once the first byte of that image has arrived, so the PC is already listening.
 
 ### 5.10 PC tools in Python, checked with the official reference
 
-The hardware is all Chisel. The PC side (sending images, decrypting, the video window) is written in
-Python because it has ready libraries for the serial port, images and the camera, and because it lets us
-decrypt with **`pyascon`, the reference implementation by the Ascon designers**. If the PC used our own
-Scala Ascon, a mistake shared by both could go unnoticed; an independent reference cannot share our bugs.
+The hardware is all Chisel. The PC side (sending images, decrypting, the video window) is written in Python because it has ready libraries for the serial port, images and the camera, 
+and because it lets us decrypt with **`pyascon`, the reference implementation by the Ascon designers**. If the PC used our own Scala implementation, an error in both would go unnoticed, so we decrypt with the reference implementation instead
 
 ### 5.11 Little-endian everywhere
 
-Ascon-AEAD128 defines byte 0 as the least significant byte. We use that order everywhere (key, nonce,
-data, tag), so the core needs no byte swapping. See the [appendix](#13-appendix-byte-order).
+Ascon-AEAD128 defines byte 0 as the least significant byte. We use that order everywhere (key, nonce, data, tag), so the core needs no byte swapping. See the [appendix](#13-appendix-byte-order).
 
 ## 6. Architecture
 
 ### 6.1 The whole system
 
 ```
- PC (Python)                         Nexys A7-100T (BoardTop)                                   PC (Python)
- ───────────                         ─────────────────────────────────────────────────          ───────────
- image / camera                      UartRx ─► Queue(256) ─► 3 bytes ─► Top ─┐                  nonce
- scale to W x H  ── RGB bytes ─────► (2-FF sync)              = 1 pixel     ├─► BoardUartTx ──► ciphertext
+PC (Python)                         Nexys A7-100T (BoardTop)                                   PC (Python)
+───────────                         ─────────────────────────────────────────────────          ───────────
+image / camera                      UartRx ─► Queue(256) ─► 3 bytes ─► Top ─┐                  nonce
+scale to W x H  ── RGB bytes ─────► (2-FF sync)              = 1 pixel     ├─► BoardUartTx ──► ciphertext
                     USB-UART                                                │    (1% faster)     tag
-                                     nonce counter ─► 16 nonce bytes first ─┘                    │
-                                     progress LEDs, 7-segment counters                     decrypt + check
+                                    nonce counter ─► 16 nonce bytes first ─┘                    │
+                                    progress LEDs, 7-segment counters                     decrypt + check
                                                                                             (pyascon)
 ```
 
 ### 6.2 Inside `Top` (one lane)
 
 ```
- 24-bit pixel ─► PixelFormatter ─► Packer ─► Ascon core ─► Unpacker ─► bytes: ciphertext, then tag
-                 (RGB: 3 bytes,    (16 B →   (128-bit      (128 bit →
+24-bit pixel ─► PixelFormatter ─► Packer ─► Ascon core ─► Unpacker ─► bytes: ciphertext, then tag
+                (RGB: 3 bytes,    (16 B →   (128-bit      (128 bit →
                   gray: 1 byte)     128 bit)  blocks)        16 B)
 ```
 
@@ -259,13 +216,13 @@ data, tag), so the core needs no byte swapping. See the [appendix](#13-appendix-
 ### 6.4 The Ascon core state machine
 
 ```
- sIdle ──start──► sInit ──12 rounds──► sWaitPixel ◄──────────────┐
-                                           │ block arrives:        │ 8 rounds
-                                           │ out = block XOR rate  │
-                                           ▼                       │
+sIdle ──start──► sInit ──12 rounds──► sWaitPixel ◄──────────────┐
+                                          │ block arrives:        │ 8 rounds
+                                          │ out = block XOR rate  │
+                                          ▼                       │
                                         sPermute ──(not last)──────┘
-                                           │ last block
-                                           ▼
+                                          │ last block
+                                          ▼
                                         sPad ──► sFinal ──12 rounds──► sTag ──tag sent──► sIdle
 ```
 
@@ -323,6 +280,8 @@ designers, for Ascon-AEAD128 as in SP 800-232.
 | `ImagePipelineSpec` | a real image streamed pixel by pixel through the stream interface |
 | `BoardTopSpec` | the board in simulation, through its UART pins: echo, and two images giving nonce + ciphertext + tag exactly like `pyascon` with the nonce going up; progress LEDs; decimal counter |
 | `CyclesSpec` | counts the clock cycles per block for 1, 2 and 4 rounds per cycle (input for the evaluation) |
+| `PassthroughCoreSpec` | the pass-through engine from the MVP passes data unchanged and respects backpressure |
+| `FormalSpec` | formal checks with z3 (bounded model checking): the gray value is exact for all 2^24 pixels, R, G and B are sent once and in order with any backpressure, the packer only outputs full words, and packer plus unpacker never lose, repeat or swap a byte |
 
 **On the board.**
 
@@ -343,9 +302,7 @@ a review by a teammate before merging, docs updated when an interface changes.
 
 Ready bitstreams are in `bitstreams/`, so the board can run without building anything.
 
-**You need:** a Nexys A7-100T with its micro-USB cable, Python 3.10 or newer, and Vivado to program the
-board (2023.2 was used; the free *Vivado Lab Edition* is enough and much smaller. On Windows keep the
-*cable drivers* option ticked in the installer).
+**You need:** a Nexys A7-100T with its micro-USB cable, Python 3.10 or newer, and Vivado to program the board (2023.2 was used; the free *Vivado Lab Edition* is enough and much smaller. On Windows keep the *cable drivers* option ticked in the installer).
 
 ```
 git clone https://github.com/LordWicked/image-encryption-accelerator.git
@@ -355,36 +312,35 @@ pip install -r requirements.txt
 
 1. Connect the board to the PC with the USB cable (the port marked PROG/UART) and switch it on.
 2. Program it and encrypt an image:
-
+   
    ```
    python tools/program.py images
    python tools/send_images.py assets/128x128-pixel-art.jpg
    ```
-
-   The terminal shows the nonce, the tag and `decrypted == original`. Open
-   `output/board/side_by_side/` to see the original, the encrypted image and the decrypted one. The
-   LEDs fill up while the image is encrypted and the display counts the images.
-
-   ![An image through the board: original, encrypted by the FPGA, decrypted on the PC](docs/images/images_demo.png)
+   
+   The terminal shows the nonce, the tag and `decrypted == original`. Open `output/board/side_by_side/` to see the original, the encrypted image and the decrypted one. 
+   The LEDs fill up while the image is encrypted and the display counts the images.
+   
+   ![An image through the board: original, encrypted by the FPGA, decrypted on the PC](docs/images/images_demo.svg)
 3. Live video:
-
+   
    ```
    python tools/program.py video
    python tools/video.py                      # laptop camera
    ```
-
+   
    No camera? `python tools/make_test_video.py` and then `python tools/video.py output/video/test.mp4`.
    In the window: `t` tamper on/off, `s` screenshot, `q` quit.
 
-The serial port of the board is found automatically; if that fails, add `--port COM3` (Windows) or
-`--port /dev/ttyUSB1` (Linux). If something looks wrong, see [8.6 Troubleshooting](#86-troubleshooting).
+   The serial port of the board is found automatically; if that fails, add `--port COM3` (Windows) or
+   `--port /dev/ttyUSB1` (Linux). If something looks wrong, see [8.6 Troubleshooting](#86-troubleshooting).
 
 ### 8.2 Requirements
 
 | For | You need |
 |---|---|
 | The quick start | Python 3.10+ with `pip install -r requirements.txt`, Vivado or Vivado Lab Edition, the board |
-| Simulation and tests | JDK 11 or newer, [sbt](https://www.scala-sbt.org/) |
+| Simulation and tests | JDK 11 or newer, [sbt](https://www.scala-sbt.org/), [z3](https://github.com/Z3Prover/z3) for the formal checks |
 | Building your own bitstream | Vivado 2023.2 (free Standard edition; the Lab edition can not synthesise) |
 
 ### 8.3 The PC tools
@@ -435,19 +391,17 @@ python tools/program.py generated/board/BoardTop.bit
 python tools/send_images.py --size 128 --baud 3000000 photo.jpg
 ```
 
-Add `echo` after the baud rate for the UART loop-back test. `fpga/build.tcl` also writes the area,
-timing and power reports next to the bitstream.
+Add `echo` after the baud rate for the UART loop-back test. `fpga/build.tcl` also writes the area, timing and power reports next to the bitstream.
 
 **Or in the Vivado GUI:**
 
 1. *Create Project* → RTL project.
 2. Add `generated/board/BoardTop.sv` as a source and `fpga/nexys_a7.xdc` as a constraint.
-3. Pick the part **`xc7a100tcsg324-1`**. Check all three parts of the name: *100t*, *csg324*, *-1*. The
-   part selected by default is a smaller chip; synthesis still works on it but the bitstream fails
-   because the pins do not exist.
+3. Pick the part **`xc7a100tcsg324-1`**. Check all three parts of the name: *100t*, *csg324*, *-1*. 
+  The part selected by default is a smaller chip; synthesis still works on it but the bitstream fails because the pins do not exist.
 4. *Generate Bitstream*. Vivado runs synthesis and implementation first (about 6 minutes).
-5. *Open Hardware Manager* → *Open Target* → *Auto Connect* → right click `xc7a100t_0` → *Program Device*
-   with `<project>.runs/impl_1/BoardTop.bit`. Close the Hardware Manager before using the PC tools.
+5. *Open Hardware Manager* → *Open Target* → *Auto Connect* → right click `xc7a100t_0` → *Program Device* with `<project>.runs/impl_1/BoardTop.bit`. 
+  Close the Hardware Manager before using the PC tools.
 
 What the three steps do:
 
@@ -459,11 +413,9 @@ What the three steps do:
 
 The bitstream is lost when the board is switched off; program it again after power-up.
 
-**Reproducing the evaluation.** `sbt "runMain engine.RoundsSweep"` and `sbt "runMain engine.LanesSweep"`
-write the Verilog of every configuration to `generated/`; `fpga/ooc.tcl` gives the area, timing and power
-of each one (the exact commands are at the top of the scripts); `sbt "testOnly engine.CyclesSpec"` counts
-the cycles; `tools/bench.py` measures the board; `python evaluation/make_graphs.py`, `make_perf.py` and
-`make_core.py` draw the graphs from `evaluation/data/`.
+**Reproducing the evaluation.** `sbt "runMain engine.RoundsSweep"` and `sbt "runMain engine.LanesSweep"` write the Verilog of every configuration to `generated/`; 
+`fpga/ooc.tcl` gives the area, timing and power of each one (the exact commands are at the top of the scripts); `sbt "testOnly engine.CyclesSpec"` counts
+the cycles; `tools/bench.py` measures the board; `python evaluation/make_graphs.py`, `make_perf.py` and `make_core.py` draw the graphs from `evaluation/data/`.
 
 ### 8.6 Troubleshooting
 
@@ -481,21 +433,19 @@ the cycles; `tools/bench.py` measures the board; `python evaluation/make_graphs.
 
 ## 9. Results and evaluation
 
-All numbers come from the real board, from Vivado place and route on the Artix-7 100T, or from clock
-cycles counted in simulation. **Power figures are Vivado estimates**, not measurements. The data and the
-scripts that draw every graph are in `evaluation/`; `evaluation/summary.txt` lists every number.
+All numbers come from the real board, from Vivado place and route on the Artix-7 100T, or from clock cycles counted in simulation. 
+**Power figures are Vivado estimates**, not measurements. The data and the scripts that draw every graph are in `evaluation/`; `evaluation/summary.txt` lists every number.
 
-### 9.1 The UART is the bottleneck, not Ascon
+### 9.1 The UART bottleneck
 
-![Throughput of the UART and of the FPGA logic](evaluation/graphs/2_bottleneck.png)
+![Throughput of the UART and of the FPGA logic](evaluation/graphs/2_bottleneck.svg)
 
-Even at 3 Mbaud the USB-UART carries ~293 KB/s; one lane of the encryption logic handles 90 MB/s at
-100 MHz, about **300x more**. For one 256x256 image the FPGA works for 2.2 ms of the 1 s the round trip
-takes at 2 Mbaud:
+Even at 3 Mbaud the USB-UART carries ~293 KB/s; one lane of the encryption logic handles 90 MB/s at 100 MHz, about **300x more**. 
+For one 256x256 image the FPGA works for 2.2 ms of the 1 s the round trip takes at 2 Mbaud:
 
-![Where the time of one image goes](evaluation/graphs/8_time_breakdown.png)
+![Where the time of one image goes](evaluation/graphs/8_time_breakdown.svg)
 
-**Conclusion:** on this board, a faster cipher would change nothing. The link decides the speed.
+**Conclusion:** On this board, the link limits the speed, so a faster cipher would not shorten the time per image.
 
 ### 9.2 Time on the board
 
@@ -506,40 +456,36 @@ takes at 2 Mbaud:
 | 2 Mbaud | 1.00 s | | 256x256 | 1.00 s |
 | 3 Mbaud | **0.67 s** | | 64x64 at 3 Mbaud (video) | ~20 fps |
 
-The measured times follow the theory (10 bits on the wire per byte) almost exactly, because the link is
-the only limit:
+The measured times follow the theory (10 bits on the wire per byte) almost exactly, because the link is the only limit:
 
-![Time per image against baud rate](evaluation/graphs/3_time_vs_baud.png)
+![Time per image against baud rate](evaluation/graphs/3_time_vs_baud.svg)
 
-Sending several images in one go costs the same per image (0.98 s at 2 Mbaud), and the time follows the
-number of pixels:
+Sending several images in one go costs the same per image (0.98 s at 2 Mbaud), and the time follows the number of pixels:
 
-![Time against number of images](evaluation/graphs/4_time_vs_images.png)
-![Time against resolution](evaluation/graphs/5_time_vs_resolution.png)
+![Time against number of images](evaluation/graphs/4_time_vs_images.svg)
+![Time against resolution](evaluation/graphs/5_time_vs_resolution.svg)
 
 ### 9.3 Area and parallel lanes
 
-Each lane costs ~1194 LUTs no matter the resolution, because nothing is stored. About **43 lanes** fit
-in 80% of the FPGA (above that, routing and timing get hard), 53 at 100%:
+Each lane costs ~1194 LUTs no matter the resolution, because nothing is stored. About **43 lanes** fit in 80% of the FPGA (above that, routing and timing get hard), 53 at 100%:
 
-![Area against number of lanes](evaluation/graphs/1_area_vs_lanes.png)
+![Area against number of lanes](evaluation/graphs/1_area_vs_lanes.svg)
 
 ### 9.4 Rounds per clock cycle
 
-The question from the start of the project: is it worth doing several permutation rounds per clock
-cycle? We generated the core with 1, 2 and 4 rounds per cycle and measured each one.
+The initial question: is it worth doing several permutation rounds per clock cycle? 
+We generated the core with 1, 2 and 4 rounds per cycle and measured each one.
 
-**The whole lane (`Top`).** The lane moves one byte per cycle in and out, so it needs ~17.7 cycles per
-block no matter how fast the core is. More rounds per cycle only bring a slower clock and more area:
+**The whole lane (`Top`).** The lane moves one byte per cycle in and out, so it needs ~17.7 cycles per block no matter how fast the core is. 
+More rounds per cycle only bring a slower clock and more area:
 
-![Rounds per cycle: area, clock and throughput](evaluation/graphs/6_rounds_per_cycle.png)
-![Performance of 1, 2 and 4 rounds per cycle](evaluation/graphs/7_fpga_performance.png)
+![Rounds per cycle: area, clock and throughput](evaluation/graphs/6_rounds_per_cycle.svg)
+![Performance of 1, 2 and 4 rounds per cycle](evaluation/graphs/7_fpga_performance.svg)
 
-**The core alone.** Without the byte interface the core does get faster per cycle (9.6, 5.3 and 3.2
-cycles per block). Spending the same LUTs on more cores instead, 1 and 2 rounds per cycle reach about
-the same total with the FPGA filled, and 1 round needs the least energy per byte:
+**The core alone.** Without the byte interface the core does get faster per cycle (9.6, 5.3 and 3.2 cycles per block). 
+Spending the same LUTs on more cores instead, 1 and 2 rounds per cycle reach about the same total with the FPGA filled, and 1 round needs the least energy per byte:
 
-![Ascon core alone](evaluation/graphs/9_core_alone.png)
+![Ascon core alone](evaluation/graphs/9_core_alone.svg)
 
 | Rounds per cycle | LUTs (core) | Max clock | Cycles per block | One core | Cores in 80% | All cores | Energy |
 |---|---|---|---|---|---|---|---|
@@ -547,23 +493,20 @@ the same total with the FPGA filled, and 1 round needs the least energy per byte
 | 2 | 1681 | 131 MHz | 5.3 | 396 MB/s | 30 | 11.9 GB/s | 0.31 nJ/B |
 | 4 | 3265 | 60 MHz | 3.2 | 302 MB/s | 15 | 4.5 GB/s | 1.27 nJ/B |
 
-**Conclusion:** 1 round per cycle. Unrolling helps one core, but not the chip as a whole, and costs
-energy. 4 rounds per cycle does not even meet the 100 MHz board clock.
+**Conclusion:** 1 round per cycle. Unrolling helps one core, but not the chip as a whole, and costs energy. 4 rounds per cycle does not even meet the 100 MHz board clock.
 
 ### 9.5 Power
 
-Vivado estimates 0.111 W on chip for the whole board design (0.097 W static, 0.014 W dynamic), so about
-**0.11 J per 256x256 image** at 2 Mbaud. Most of it is the static power of the chip, paid while waiting
-for the UART.
+Vivado estimates 0.111 W on chip for the whole board design (0.097 W static, 0.014 W dynamic), so about **0.11 J per 256x256 image** at 2 Mbaud. 
+Most of it is the static power of the chip, paid while waiting for the UART.
 
 ## 10. How we developed it
 
 ### 10.1 Process
 
-We worked in one-week Scrum sprints (Tuesday to Tuesday) with a GitHub Projects board, GitHub issues as
-the backlog, a rotating Scrum master, asynchronous stand-ups in the group chat and a short review and
-retrospective every week (notes in `scrum/Management/`). `main` is protected: every change goes through a
-pull request, a review by a teammate and a green CI run.
+We worked in one-week Scrum sprints (Tuesday to Tuesday) with a GitHub Projects board, GitHub issues as the backlog, a rotating Scrum master, 
+asynchronous stand-ups in the group chat and a short review and retrospective every week (notes in `scrum/Management/`). 
+`main` is protected: every change goes through a pull request, a review by a teammate and a green CI run.
 
 ### 10.2 Timeline
 
@@ -580,26 +523,19 @@ pull request, a review by a teammate and a green CI run.
 
 ### 10.3 How the plan changed
 
-- **MVP scope.** The first MVP was close to the whole project. With one week left we cut it to
-  simulation only (fixed key and nonce, no associated data), which left time to test it properly.
-- **Order of features.** Colour and image size came before the board, because the board needed a stable
-  pipeline to be useful.
-- **Decryption on the FPGA** was planned for sprint 3 and dropped: the evaluation showed the link, not
-  the logic, limits everything, and decrypting on the PC with the reference implementation is also a
-  stronger check of the hardware.
-- **The board was harder than the simulation.** Real problems only showed up there: bytes lost at
-  2 Mbaud because both clocks were "the same" (fixed with the 1% faster transmitter), the PC losing data
-  when it wrote before reading (fixed with full duplex), the first nonce leaving before the PC
-  listened (fixed by waiting for the first byte), and the first byte lost right after programming in
-  some builds (fixed with the power-on reset, after finding the flip-flop that started at 0).
-- **Live video** was not in the plan. Once images worked at 3 Mbaud, 64x64 frames were small enough for
-  ~20 fps, so we added it as the demo.
+- **MVP scope.** The first MVP was close to the whole project. 
+With one week left we cut it to simulation only (fixed key and nonce, no associated data), which left time to test it properly.
+- **Order of features.** Colour and image size came before the board, because the board needed a stable pipeline to be useful.
+- **Decryption on the FPGA** was planned for sprint 3 and dropped: 
+  the evaluation showed the link, not the logic, limits everything, and decrypting on the PC with the reference implementation is also a stronger check of the hardware.
+- **The board was harder than the simulation.** Real problems only showed up there: bytes were lost at 2 Mbaud because both clocks were "the same" (fixed with the 1% faster transmitter), 
+  the PC lost data when it wrote before reading (fixed with full duplex), the first nonce left before the PC listened (fixed by waiting for the first byte), and the first byte lost right after programming in some builds (fixed with the power-on reset, after finding the flip-flop that started at 0).
+- **Live video** was not in the plan. Once images worked at 3 Mbaud, 64x64 frames were small enough for ~20 fps, so we added it as the demo.
 
 ### 10.4 What we would do differently
 
 - Get a minimal design on the real board in the first weeks. Simulation hid the UART problems.
-- Write issue descriptions with a clear *done when*; several issues were understood differently by
-  different people.
+- Write issue descriptions with a clear *done when*; several issues were understood differently by different people.
 - Measure early. Our first guess was that the cipher would be the slow part.
 
 ## 11. Limitations and future work
@@ -610,8 +546,8 @@ pull request, a review by a teammate and a green CI run.
 | **The nonce restarts after a reset** or a new bitstream, so a key-nonce pair can repeat | keep the counter in flash, or use a random nonce from a hardware random source |
 | No padding: the image must be a multiple of 16 bytes | Ascon padding for the last partial block |
 | No associated data | authenticate a header (size, format, frame number) without encrypting it |
-| The UART limits the speed to ~300 KB/s | Ethernet (the board has a port) or PCIe; then several lanes could run at once |
-| Decryption runs on the PC | a decryption mode in the core: same permutation, the data path XORs the other way |
+| UART limits the speed to ~300 KB/s | Ethernet (the board has a port) or PCIe; then several lanes could run at once |
+| Decryption runs on the PC | a decryption mode in the core: the same permutation and XOR, but the received ciphertext goes back into the state, plus a check of the received tag |
 | The board uses one lane | with a faster link, `BoardTop` could feed several lanes of `Top` |
 | The lane moves 1 byte per cycle | a wider interface would let unrolled cores pay off |
 
@@ -619,7 +555,7 @@ pull request, a review by a teammate and a green CI run.
 
 ```
 src/main/scala/engine/   Chisel hardware: Ascon, Top, PixelFormatter, Packer, UART, BoardTop
-                         and the Scala programs (Main: simulation pipeline, BoardMain, RoundsSweep, LanesSweep)
+                        and the Scala programs (Main: simulation pipeline, BoardMain, RoundsSweep, LanesSweep)
 src/test/scala/engine/   chiseltest specs, checked against pyascon values
 fpga/                    nexys_a7.xdc (pins), build.tcl, program.tcl, ooc.tcl (Vivado in batch mode)
 bitstreams/              ready bitstreams for the board (images and video)
@@ -633,9 +569,7 @@ generated/, output/      written by the tools, not in git
 
 ## 13. Appendix: byte order
 
-All multi-byte values are little-endian, as in Ascon-AEAD128 (SP 800-232): byte 0 is in bits 7..0. In
-Chisel that is what `Vec(bytes).asUInt` gives; in Python, `int.from_bytes(b, "little")`. The core has no
-byte-swapping logic.
+All multi-byte values are little-endian, as in Ascon-AEAD128 (SP 800-232): byte 0 is in bits 7..0. In Chisel that is what `Vec(bytes).asUInt` gives; in Python, `int.from_bytes(b, "little")`. The core has no byte-swapping logic.
 
 | Value | Width | Format |
 |---|---|---|
@@ -671,10 +605,16 @@ blocks  = [int.from_bytes(data[i:i + 16], "little") for i in range(0, len(data),
 | Jorge | `rusbeko` | Pass-through engine, packer, top level and Verilog output, image pipeline, image size, colour and several lanes, FPGA constraints and scripts, board display and progress bar, live video |
 | Arjun | `ARJUN-BABS` | Image conversion scripts and golden reference (sprint 1), test video for the video demo, references |
 
-## 15. References
+## 15. Use of AI tools
 
-- NIST SP 800-232, *Ascon-Based Lightweight Cryptography Standards for Constrained Devices*, 2025.
-- C. Dobraunig, M. Eichlseder, F. Mendel, M. Schläffer, *Ascon v1.2*, specification (`docs/ascon-spec.pdf`).
+We used AI assistants, mainly Claude (Anthropic) and Gemini (Google), throughout the project: to understand the algorithm and the tools, to draft and review parts of the code and tests, to debug build and Git problems, and to help write the documentation and the presentation.
+
+AI-assisted work went through the same process as everything else: a pull request, a review by a teammate and a green CI run. No result relies on an assistant's statement. Expected values come from the reference implementation `pyascon`, area and timing from Vivado, and time measurements from the board. The design decisions are ours, and we are responsible for all code and text in this repository.
+
+## 16. References
+
+- NIST SP 800-232, *Ascon-Based Lightweight Cryptography Standards for Constrained Devices*, 2025 (`docs/ascon-spec.pdf`).
+- C. Dobraunig, M. Eichlseder, F. Mendel, M. Schläffer, *Ascon v1.2*, specification (`docs/ascon-spec-old.pdf`).
 - `pyascon`, reference implementation in Python by the Ascon designers: https://github.com/meichlseder/pyascon
 - Chisel: https://www.chisel-lang.org
 - Digilent, *Nexys A7 Reference Manual*.
