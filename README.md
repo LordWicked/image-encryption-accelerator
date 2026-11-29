@@ -607,9 +607,15 @@ blocks  = [int.from_bytes(data[i:i + 16], "little") for i in range(0, len(data),
 
 ## 15. Use of AI tools
 
-We used AI assistants, mainly Claude (Anthropic) and Gemini (Google), throughout the project: to understand the algorithm and the tools, to draft and review parts of the code and tests, to debug build and Git problems, and to help write the documentation and the presentation.
+We used AI assistants, mainly Claude (Anthropic) and Gemini (Google). What we used them for most:
 
-AI-assisted work went through the same process as everything else: a pull request, a review by a teammate and a green CI run. No result relies on an assistant's statement. Expected values come from the reference implementation `pyascon`, area and timing from Vivado, and time measurements from the board. The design decisions are ours, and we are responsible for all code and text in this repository.
+- **Understanding Ascon:** how the state, the permutation and the AEAD mode work.
+- **Code, especially the test benches in Scala.** The expected values in the tests come from `pyascon`, not from an assistant.
+- **The Python scripts on the PC** (sending images, decrypting, the video window). The course is about Chisel and hardware, so we relied on them more for this software part.
+- **Debugging sbt errors** and other build problems.
+- **The presentation and this report:** the structure and look of the slides, and drafting and editing parts of this README.
+
+AI-assisted work went through the same process as everything else: a pull request (most of them reviewed by a teammate) and a green CI run. No result relies on an assistant's statement: expected values come from `pyascon`, area and timing from Vivado, and time measurements from the board. The design decisions are ours, and we are responsible for all code and text in this repository.
 
 ## 16. References
 
