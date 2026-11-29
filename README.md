@@ -551,6 +551,8 @@ With one week left we cut it to simulation only (fixed key and nonce, no associa
 | The board uses one lane | with a faster link, `BoardTop` could feed several lanes of `Top` |
 | The lane moves 1 byte per cycle | a wider interface would let unrolled cores pay off |
 
+**Biggest remaining uncertainty:** the board only ever ran one lane at UART speed (~300 KB/s). The 90 MB/s per lane and the ~43 parallel lanes come from simulation and Vivado reports, not from measurements on the board, because the link could not feed them.
+
 ## 12. Repository layout
 
 ```
