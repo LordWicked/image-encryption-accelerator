@@ -558,11 +558,62 @@ for the UART.
 
 ## 10. How we developed it
 
-_Written in a later pull request._
+### 10.1 Process
+
+We worked in one-week Scrum sprints (Tuesday to Tuesday) with a GitHub Projects board, GitHub issues as
+the backlog, a rotating Scrum master, asynchronous stand-ups in the group chat and a short review and
+retrospective every week (notes in `scrum/Management/`). `main` is protected: every change goes through a
+pull request, a review by a teammate and a green CI run.
+
+### 10.2 Timeline
+
+| Dates | What happened |
+|---|---|
+| Sep 29 – Oct 6 | Topic, user stories and MVP chosen; repository, CI and Scrum board set up |
+| Oct 6 – Oct 13 | Pass-through engine with the stream interface; Scrum management docs |
+| Oct 13 – Oct 20 | Packer and unpacker; MVP scope cut to simulation only, to leave time for testing |
+| Oct 20 – Oct 27 | Ascon core, byte order convention, pipeline with Verilog output. **MVP demo on Oct 27** |
+| Oct 27 – Nov 3 | Ascon fixes after the MVP; plan for colour, image size and evaluation |
+| Nov 3 – Nov 10 | Image size as a generator parameter; core moved to full 128-bit blocks; RGB and grayscale |
+| Nov 10 – Nov 17 | Several images (one lane each); rounds per cycle; first runs on the Nexys A7 |
+| Nov 17 – Nov 29 | The board in the repository step by step (UART, encryption, nonce, display, PC tools, video), evaluation, this report |
+
+### 10.3 How the plan changed
+
+- **MVP scope.** The first MVP was close to the whole project. With one week left we cut it to
+  simulation only (fixed key and nonce, no associated data), which left time to test it properly.
+- **Order of features.** Colour and image size came before the board, because the board needed a stable
+  pipeline to be useful.
+- **Decryption on the FPGA** was planned for sprint 3 and dropped: the evaluation showed the link, not
+  the logic, limits everything, and decrypting on the PC with the reference implementation is also a
+  stronger check of the hardware.
+- **The board was harder than the simulation.** Real problems only showed up there: bytes lost at
+  2 Mbaud because both clocks were "the same" (fixed with the 1% faster transmitter), the PC losing data
+  when it wrote before reading (fixed with full duplex), the first nonce leaving before the PC
+  listened (fixed by waiting for the first byte), and the first byte lost right after programming in
+  some builds (fixed with the power-on reset, after finding the flip-flop that started at 0).
+- **Live video** was not in the plan. Once images worked at 3 Mbaud, 64x64 frames were small enough for
+  ~20 fps, so we added it as the demo.
+
+### 10.4 What we would do differently
+
+- Get a minimal design on the real board in the first weeks. Simulation hid the UART problems.
+- Write issue descriptions with a clear *done when*; several issues were understood differently by
+  different people.
+- Measure early. Our first guess was that the cipher would be the slow part.
 
 ## 11. Limitations and future work
 
-_Written in a later pull request._
+| Limitation | Possible next step |
+|---|---|
+| **Fixed key** built into the bitstream (`00 01 .. 0f`) | load it at run time, over the UART or from the board switches |
+| **The nonce restarts after a reset** or a new bitstream, so a key-nonce pair can repeat | keep the counter in flash, or use a random nonce from a hardware random source |
+| No padding: the image must be a multiple of 16 bytes | Ascon padding for the last partial block |
+| No associated data | authenticate a header (size, format, frame number) without encrypting it |
+| The UART limits the speed to ~300 KB/s | Ethernet (the board has a port) or PCIe; then several lanes could run at once |
+| Decryption runs on the PC | a decryption mode in the core: same permutation, the data path XORs the other way |
+| The board uses one lane | with a faster link, `BoardTop` could feed several lanes of `Top` |
+| The lane moves 1 byte per cycle | a wider interface would let unrolled cores pay off |
 
 ## 12. Repository layout
 
