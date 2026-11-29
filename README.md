@@ -611,7 +611,7 @@ We used AI assistants, mainly Claude (Anthropic) and Gemini (Google). What we us
 
 - **Understanding Ascon:** how the state, the permutation and the AEAD mode work.
 - **Code, especially the test benches in Scala.** The expected values in the tests come from `pyascon`, not from an assistant.
-- **The Python scripts on the PC** (sending images, decrypting, the video window). The course is about Chisel and hardware, so we relied on them more for this software part.
+- **The Python scripts on the PC**, such as sending the images and the video window.
 - **Debugging sbt errors** and other build problems.
 - **The presentation and this report:** the structure and look of the slides, and drafting and editing parts of this README.
 
